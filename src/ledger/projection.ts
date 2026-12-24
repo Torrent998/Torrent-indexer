@@ -71,6 +71,11 @@ export class Projection {
   readonly rights = new Map<string, RightView>();
   readonly transfers = new Map<string, TransferView>();
   readonly governance: GovernanceView = { admin: null, pendingAdmin: null, pendingUpgrade: null, upgradesLocked: false, upgrades: [] };
+  private lastCursor: string | null = null;
+
+  get cursor(): string | null {
+    return this.lastCursor;
+  }
 
   static replay(events: Iterable<IndexedEvent>): Projection {
     const p = new Projection();
@@ -79,7 +84,8 @@ export class Projection {
   }
 
   private fail(e: IndexedEvent, msg: string): never {
-    throw new IndexerFault("PROJECTION_INCONSISTENT", `${e.name}: ${msg}`, e.id);
+    const cursorCtx = this.lastCursor ?? "none";
+    throw new IndexerFault("PROJECTION_INCONSISTENT", `${e.name} [event=${e.id}, cursor=${cursorCtx}]: ${msg}`, e.id, this.lastCursor);
   }
 
   private pool(e: IndexedEvent): PoolView {
@@ -110,6 +116,11 @@ export class Projection {
   }
 
   apply(e: IndexedEvent): void {
+    this.applyTransition(e);
+    this.lastCursor = e.id;
+  }
+
+  private applyTransition(e: IndexedEvent): void {
     const d = e.data;
     switch (e.name) {
       case "pool_created": {

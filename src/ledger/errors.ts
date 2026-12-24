@@ -6,6 +6,7 @@ export class IndexerFault extends Error {
     public readonly code: FaultCode,
     message: string,
     public readonly eventId?: string,
+    public readonly cursor?: string | null,
   ) {
     super(message);
     this.name = "IndexerFault";

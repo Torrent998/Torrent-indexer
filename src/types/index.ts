@@ -110,6 +110,7 @@ export interface Fault {
   code: FaultCode;
   message: string;
   eventId?: string;
+  cursor?: string | null;
   at: string;
 }
 
