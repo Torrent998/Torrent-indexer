@@ -245,17 +245,21 @@ export class Indexer {
   }
 
   private recordFault(f: IndexerFault): void {
-    const fault: Fault = { code: f.code, message: f.message, at: this.clock.now().toISOString() };
+    const cursor = f.cursor !== undefined ? f.cursor : this.state.cursor;
+    const cursorLabel = cursor ?? "none";
+    const hasCtx = f.message.includes("cursor=") || f.message.includes("behind cursor");
+    const msg = hasCtx ? f.message : `${f.message} [event=${f.eventId ?? "none"}, cursor=${cursorLabel}]`;
+    const fault: Fault = { code: f.code, message: msg, at: this.clock.now().toISOString(), cursor };
     if (f.eventId !== undefined) fault.eventId = f.eventId;
     this.state.faults.push(fault);
-    this.log.error("indexer halted", { code: f.code, message: f.message, eventId: f.eventId });
+    this.log.error("indexer halted", { code: f.code, message: msg, eventId: f.eventId, cursor });
   }
 
   private ingest(raw: RawChainEvent): "ingested" | "duplicates" | "skipped" {
     try {
       if (raw.contractId !== this.cfg.contractId) return "skipped";
       if (!raw.inSuccessfulContractCall) return "skipped";
-      if (!EVENT_ID_RE.test(raw.id)) throw new IndexerFault("BAD_EVENT_ID", `malformed event id ${raw.id}`, raw.id);
+      if (!EVENT_ID_RE.test(raw.id)) throw new IndexerFault("BAD_EVENT_ID", `malformed event id ${raw.id}`, raw.id, this.state.cursor);
 
       const ev = decodeEvent(raw, this.decodeCfg, this.clock.now().toISOString());
       const known = this.byId.get(ev.id);
@@ -263,10 +267,10 @@ export class Indexer {
         const same = known.txHash === ev.txHash && known.name === ev.name && known.ledger === ev.ledger &&
           JSON.stringify(known.data) === JSON.stringify(ev.data) && JSON.stringify(known.refs) === JSON.stringify(ev.refs);
         if (same) return "duplicates";
-        throw new IndexerFault("INTEGRITY_CONFLICT", `event ${ev.id} re-delivered with a different payload`, ev.id);
+        throw new IndexerFault("INTEGRITY_CONFLICT", `event ${ev.id} re-delivered with a different payload`, ev.id, this.state.cursor);
       }
       if (this.state.cursor !== null && ev.id <= this.state.cursor) {
-        throw new IndexerFault("OUT_OF_ORDER", `unseen event ${ev.id} is behind cursor ${this.state.cursor}`, ev.id);
+        throw new IndexerFault("OUT_OF_ORDER", `unseen event ${ev.id} is behind cursor ${this.state.cursor}`, ev.id, this.state.cursor);
       }
       this.projection.apply(ev); // may throw; projection mutates only on success paths below
       this.state.events.push(ev);
