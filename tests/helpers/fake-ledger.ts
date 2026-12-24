@@ -58,7 +58,9 @@ export class FixedClock implements Clock {
  */
 export class FakeLedgerSource implements LedgerSource {
   private events: RawChainEvent[] = [];
-  private salt = new Map<number, string>(); // ledger >= key uses salt (fork simulation)
+  private forks: { from: number; tag: string }[] = []; // ledger >= from uses tag (fork simulation)
+  unverifiable = new Set<number>(); // pruned ledgers the source can no longer vouch for
+  holdEventsOnce = false; // serve an empty page once so a tick isolates detectReorg + rollbackTo
   tip = 0;
   failNext: Error | null = null;
   redeliver = 0; // number of already-delivered events to prepend again on next call
@@ -81,7 +83,7 @@ export class FakeLedgerSource implements LedgerSource {
     this.events = [...this.events.filter((e) => e.ledger < fromLedger), ...replacement].sort((a, b) =>
       a.id < b.id ? -1 : 1,
     );
-    this.salt.set(fromLedger, `fork-${fromLedger}-${this.salt.size}`);
+    this.forks.push({ from: fromLedger, tag: `fork-${fromLedger}-${this.forks.length}` });
     this.tip = Math.max(this.tip, ...replacement.map((e) => e.ledger), fromLedger);
   }
 
@@ -95,6 +97,10 @@ export class FakeLedgerSource implements LedgerSource {
       const e = this.failNext;
       this.failNext = null;
       throw e;
+    }
+    if (this.holdEventsOnce) {
+      this.holdEventsOnce = false;
+      return { events: [], latestLedger: this.tip, scannedThrough: 0 };
     }
     const pool = this.events.filter((e) =>
       "cursor" in query ? e.id > query.cursor : e.ledger >= query.startLedger,
@@ -116,9 +122,9 @@ export class FakeLedgerSource implements LedgerSource {
   }
 
   async getLedgerHash(ledger: number): Promise<string | null> {
-    if (ledger > this.tip) return null;
+    if (ledger > this.tip || this.unverifiable.has(ledger)) return null;
     let s = "";
-    for (const [from, v] of this.salt) if (ledger >= from) s += v;
+    for (const f of this.forks) if (ledger >= f.from) s += f.tag;
     return createHash("sha256").update(`ledger-${ledger}-${s}`).digest("hex");
   }
 }
